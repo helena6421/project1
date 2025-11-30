@@ -2,79 +2,77 @@
 import socket
 import threading
 import os
-
+from datetime import datetime
 import psutil
 
-LOG_SERVER = ("127.0.0.1", 6000)
+FIFO2 = "/tmp/server2_fifo"
 
 
-def log_send(message: str) -> None:
+def log_write(text):
+    """Пишет строку в FIFO (канал) → log_server."""
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.sendto(f"SERVER2:{message}".encode("utf-8"), LOG_SERVER)
-    except Exception:
+        with open(FIFO2, "w") as fifo:
+            fifo.write(text + "\n")
+    except:
         pass
-    finally:
-        try:
-            sock.close()
-        except Exception:
-            pass
 
 
-def get_pid() -> int:
+def now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def get_pid():
     return os.getpid()
 
 
-def get_thread_count() -> int:
+def get_thread_count():
     p = psutil.Process()
     return p.num_threads()
 
 
-def handle_client(conn: socket.socket, addr) -> None:
+def handle_client(conn, addr):
+    log_write(f"CONNECT {addr}")
     print(f"[SERVER2] Клиент подключился: {addr}")
-    log_send(f"CONNECT {addr}")
+
     try:
         with conn:
             while True:
                 data = conn.recv(4096)
                 if not data:
                     break
-                line = data.decode("utf-8").strip()
-                if not line:
-                    continue
 
-                log_send(f"CMD {addr} -> {line}")
+                cmd = data.decode().strip()
+                log_write(f"CMD {addr} → {cmd}")
 
-                if line == "GET_PID":
-                    ans = str(get_pid())
-                elif line == "GET_THREAD_COUNT":
-                    ans = str(get_thread_count())
+                if cmd == "GET_PID":
+                    ans = f"TIME {now()} VALUE {get_pid()}"
+
+                elif cmd == "GET_THREAD_COUNT":
+                    ans = f"TIME {now()} VALUE {get_thread_count()}"
+
                 else:
-                    ans = "ERR UNKNOWN_COMMAND"
+                    ans = f"TIME {now()} ERR UNKNOWN_COMMAND"
 
-                conn.sendall((ans + "\n").encode("utf-8"))
-                log_send(f"ANS {addr} -> {ans}")
+                conn.sendall((ans + "\n").encode())
+                log_write(f"ANS {addr} → {ans}")
+
     finally:
+        log_write(f"DISCONNECT {addr}")
         print(f"[SERVER2] Клиент отключился: {addr}")
-        log_send(f"DISCONNECT {addr}")
 
 
-def run_server(host: str = "127.0.0.1", port: int = 5002) -> None:
+def run():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.bind((host, port))
+    sock.bind(("127.0.0.1", 5002))
     sock.listen()
-    print(f"[SERVER2] Запущен на {host}:{port}, ожидание подключений...")
 
-    try:
-        while True:
-            conn, addr = sock.accept()
-            th = threading.Thread(target=handle_client, args=(conn, addr), daemon=True)
-            th.start()
-    except KeyboardInterrupt:
-        print("\n[SERVER2] Остановка сервера...")
-    finally:
-        sock.close()
+    print("[SERVER2] Запущен (FIFO логирование)…")
+    log_write("START")
+
+    while True:
+        conn, addr = sock.accept()
+        threading.Thread(target=handle_client, args=(conn, addr), daemon=True).start()
 
 
 if __name__ == "__main__":
-    run_server()
+    run()

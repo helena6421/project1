@@ -1,154 +1,173 @@
 #!/usr/bin/env python3
-import PySimpleGUI as sg
 import socket
+import threading
 import tkinter as tk
+from tkinter import ttk
 
-# ------------------------------------------------------------
-#  Получение реального размера основного монитора
-# ------------------------------------------------------------
-root = tk.Tk()
-root.update_idletasks()
-SCREEN_W = root.winfo_screenwidth()
-SCREEN_H = root.winfo_screenheight()
-root.destroy()
-
-# Настройки серверов
 SERVER1_HOST = "127.0.0.1"
 SERVER1_PORT = 5001
 
 SERVER2_HOST = "127.0.0.1"
 SERVER2_PORT = 5002
 
+
+# ============================================================
+#                 ФУНКЦИЯ ОТПРАВКИ КОМАНДЫ
+# ============================================================
 def send_command(cmd, host, port):
-    """Отправка одной команды на указанный сервер и получение ответа."""
+    """
+    Стандартный Linux-сокет без сторонних GUI-библиотек.
+    """
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.connect((host, port))
-        sock.sendall((cmd + "\n").encode("utf-8"))
-        reply = sock.recv(4096).decode("utf-8").strip()
-        sock.close()
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.connect((host, port))
+        s.sendall((cmd + "\n").encode())
+        reply = s.recv(4096).decode().strip()
+        s.close()
         return reply
     except Exception as e:
         return f"Ошибка: {e}"
 
-def send_screen_size_to_server1():
-    """Передача серверу реального размера монитора"""
-    cmd = f"CLIENT_SCREEN_SIZE {SCREEN_W}:{SCREEN_H}"
-    return send_command(cmd, SERVER1_HOST, SERVER1_PORT)
 
-# -------------------- GUI --------------------
+# ============================================================
+#                     Класс GUI-Приложения
+# ============================================================
+class GUIClient:
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title("Клиентское приложение (вариант 11, доп. задания 1,3,8)")
 
-layout = [
-    [sg.Text("GUI-клиент", font=("Arial", 14))],
+        # Автообновление (для доп. задания №1)
+        self.auto_update = tk.BooleanVar(value=False)
 
-    [sg.Frame(
-        "SERVER1",
-        [
-            [sg.Multiline("", size=(60, 6), key="-OUT1-", disabled=True)],
-            [sg.Text("X:"), sg.Input("100", size=(7, 1), key="-X-"),
-             sg.Text("Y:"), sg.Input("100", size=(7, 1), key="-Y-")],
-            [sg.Button("Размер экрана"),
-             sg.Button("Цвет пикселя"),
-             sg.Button("Инициализировать экран")]
-        ],
-        relief=sg.RELIEF_SUNKEN,
-    )],
+        self.build_ui()
 
-    [sg.Frame(
-        "SERVER2",
-        [
-            [sg.Multiline("", size=(60, 6), key="-OUT2-", disabled=True)],
-            [sg.Button("PID"), sg.Button("Threads")]
-        ],
-        relief=sg.RELIEF_SUNKEN,
-    )],
+        # таймер автообновления
+        self.update_interval = 2000  # 2 секунды (как в client.py)
+        self.root.after(self.update_interval, self.periodic_update)
 
-    [sg.Frame(
-        "Общий запрос",
-        [
-            [sg.Multiline("", size=(60, 6), key="-OUT_ALL-", disabled=True)],
-            [sg.Button("Оба сервера")]
-        ],
-    )],
+    # ============================================================
+    #                           UI
+    # ============================================================
+    def build_ui(self):
+        title = ttk.Label(self.root, text="Графический клиент (Linux, вариант 11)", font=("Arial", 14))
+        title.pack(pady=10)
 
-    [sg.Button("Очистить вывод"), sg.Button("Выход")],
-]
+        # ------------ SERVER 1 ------------
+        frame1 = ttk.LabelFrame(self.root, text="SERVER 1")
+        frame1.pack(padx=10, pady=5, fill="x")
 
-window = sg.Window("GUI Client", layout)
+        self.out1 = tk.Text(frame1, width=70, height=6, state="disabled")
+        self.out1.pack(padx=5, pady=5)
 
-# -------------------- ОСНОВНОЙ ЦИКЛ --------------------
+        xy_frame = ttk.Frame(frame1)
+        xy_frame.pack()
 
-while True:
-    event, values = window.read()
+        ttk.Label(xy_frame, text="X:").grid(row=0, column=0)
+        self.x_entry = ttk.Entry(xy_frame, width=7)
+        self.x_entry.insert(0, "100")
+        self.x_entry.grid(row=0, column=1)
 
-    if event in (sg.WIN_CLOSED, "Выход"):
-        break
+        ttk.Label(xy_frame, text="Y:").grid(row=0, column=2)
+        self.y_entry = ttk.Entry(xy_frame, width=7)
+        self.y_entry.insert(0, "100")
+        self.y_entry.grid(row=0, column=3)
 
-    if event == "Очистить вывод":
-        window["-OUT1-"].update("")
-        window["-OUT2-"].update("")
-        window["-OUT_ALL-"].update("")
-        continue
+        ttk.Button(frame1, text="GET_SCREEN_SIZE", command=self.get_screen_size).pack(side="left", padx=5, pady=5)
+        ttk.Button(frame1, text="GET_PIXEL_COLOR", command=self.get_pixel).pack(side="left", padx=5, pady=5)
 
-    # -------- ИНИЦИАЛИЗАЦИЯ ЭКРАНА SERVER1 ------------
+        # ------------ SERVER 2 ------------
+        frame2 = ttk.LabelFrame(self.root, text="SERVER 2")
+        frame2.pack(padx=10, pady=5, fill="x")
 
-    if event == "Инициализировать экран":
-        reply = send_screen_size_to_server1()
-        window["-OUT1-"].update(f"Отправка реального размера монитора: {SCREEN_W}x{SCREEN_H}\nОтвет: {reply}")
+        self.out2 = tk.Text(frame2, width=70, height=6, state="disabled")
+        self.out2.pack(padx=5, pady=5)
 
-    # -------- SERVER1 ------------
+        ttk.Button(frame2, text="GET_PID", command=self.get_pid).pack(side="left", padx=5, pady=5)
+        ttk.Button(frame2, text="GET_THREAD_COUNT", command=self.get_threads).pack(side="left", padx=5, pady=5)
 
-    if event == "Размер экрана":
+        # ------------ Доп. задание №1 ------------
+        auto_frame = ttk.Frame(self.root)
+        auto_frame.pack(pady=10)
+
+        ttk.Checkbutton(auto_frame, text="Автообновление (доп. задание №1)", variable=self.auto_update).pack()
+
+        # ------------ Нижняя панель ------------
+        bottom = ttk.Frame(self.root)
+        bottom.pack(pady=5)
+
+        ttk.Button(bottom, text="Очистить", command=self.clear).pack(side="left", padx=5)
+        ttk.Button(bottom, text="Выход", command=self.root.quit).pack(side="left", padx=5)
+
+    # ============================================================
+    #                Команды SERVER 1
+    # ============================================================
+    def get_screen_size(self):
         reply = send_command("GET_SCREEN_SIZE", SERVER1_HOST, SERVER1_PORT)
-        window["-OUT1-"].update(reply)
+        self.write(self.out1, reply)
 
-    if event == "Цвет пикселя":
-        x = values["-X-"]
-        y = values["-Y-"]
+    def get_pixel(self):
+        x = self.x_entry.get()
+        y = self.y_entry.get()
 
         if not x.isdigit() or not y.isdigit():
-            window["-OUT1-"].update("Ошибка: X и Y должны быть числами")
-            continue
+            self.write(self.out1, "Ошибка: X и Y должны быть числами")
+            return
 
         cmd = f"GET_PIXEL_COLOR:{x}:{y}"
         reply = send_command(cmd, SERVER1_HOST, SERVER1_PORT)
-        window["-OUT1-"].update(reply)
+        self.write(self.out1, reply)
 
-    # -------- SERVER2 ------------
-
-    if event == "PID":
+    # ============================================================
+    #                Команды SERVER 2
+    # ============================================================
+    def get_pid(self):
         reply = send_command("GET_PID", SERVER2_HOST, SERVER2_PORT)
-        window["-OUT2-"].update(reply)
+        self.write(self.out2, reply)
 
-    if event == "Threads":
+    def get_threads(self):
         reply = send_command("GET_THREAD_COUNT", SERVER2_HOST, SERVER2_PORT)
-        window["-OUT2-"].update(reply)
+        self.write(self.out2, reply)
 
-    # -------- ОБЩИЙ ЗАПРОС ------------
+    # ============================================================
+    #                  Логика доп. задания №1
+    # ============================================================
+    def periodic_update(self):
+        if self.auto_update.get():
+            # server1
+            self.get_screen_size()
 
-    if event == "Оба сервера":
-        x = values["-X-"]
-        y = values["-Y-"]
+            x = self.x_entry.get()
+            y = self.y_entry.get()
+            if x.isdigit() and y.isdigit():
+                self.get_pixel()
 
-        if not x.isdigit() or not y.isdigit():
-            window["-OUT_ALL-"].update("Ошибка: X и Y должны быть числами")
-            continue
+            # server2
+            self.get_pid()
+            self.get_threads()
 
-        size = send_command("GET_SCREEN_SIZE", SERVER1_HOST, SERVER1_PORT)
-        pixel = send_command(f"GET_PIXEL_COLOR:{x}:{y}", SERVER1_HOST, SERVER1_PORT)
+        self.root.after(self.update_interval, self.periodic_update)
 
-        pid = send_command("GET_PID", SERVER2_HOST, SERVER2_PORT)
-        threads = send_command("GET_THREAD_COUNT", SERVER2_HOST, SERVER2_PORT)
+    # ============================================================
+    #                      Вспомогательные
+    # ============================================================
+    def clear(self):
+        self.out1.config(state="normal"); self.out1.delete("1.0", "end"); self.out1.config(state="disabled")
+        self.out2.config(state="normal"); self.out2.delete("1.0", "end"); self.out2.config(state="disabled")
 
-        text = (
-            f"SERVER1 →\n"
-            f"  Размер экрана: {size}\n"
-            f"  Пиксель ({x},{y}): {pixel}\n\n"
-            f"SERVER2 →\n"
-            f"  PID: {pid}\n"
-            f"  Threads: {threads}"
-        )
+    def write(self, widget, text):
+        widget.config(state="normal")
+        widget.insert("end", text + "\n")
+        widget.config(state="disabled")
 
-        window["-OUT_ALL-"].update(text)
+    # ============================================================
+    def run(self):
+        self.root.mainloop()
 
-window.close()
+
+# ============================================================
+#                       Запуск
+# ============================================================
+if __name__ == "__main__":
+    app = GUIClient()
+    app.run()

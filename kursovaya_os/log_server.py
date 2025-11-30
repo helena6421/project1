@@ -1,48 +1,43 @@
 #!/usr/bin/env python3
-import socket
+import os
 from datetime import datetime
 
+FIFO1 = "/tmp/server1_fifo"
+FIFO2 = "/tmp/server2_fifo"
 
-HOST = "127.0.0.1"
-PORT = 6000  # UDP-порт сервера логирования
-
-
-def timestamp() -> str:
+def timestamp():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+def ensure_fifo(path):
+    if not os.path.exists(path):
+        os.mkfifo(path)
 
-def log_to_file(server_name: str, text: str) -> None:
-    """
-    Запись строки в лог-файл для указанного сервера.
-    server_name ожидается "SERVER1" или "SERVER2".
-    """
-    filename = f"log_{server_name}.txt"
-    line = f"[{timestamp()}] {text}\n"
-    with open(filename, "a", encoding="utf-8") as f:
-        f.write(line)
+def process_fifo(path, server_name):
+    """Читает сообщения из FIFO и пишет их в лог-файл."""
+    log_file = f"log_{server_name}.txt"
 
+    while True:
+        with open(path, "r") as fifo:
+            for line in fifo:
+                line = line.strip()
+                if not line:
+                    continue
+                entry = f"[{timestamp()}] {line}\n"
+                print(f"[LOG] {server_name} → {line}")
+                with open(log_file, "a", encoding="utf-8") as f:
+                    f.write(entry)
 
-def run_log_server() -> None:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind((HOST, PORT))
-    print(f"[LOG] Сервер логирования запущен на {HOST}:{PORT}")
+def main():
+    print("[LOG] Запуск лог-сервера через FIFO")
 
-    try:
-        while True:
-            data, addr = sock.recvfrom(4096)
-            msg = data.decode("utf-8").strip()
-            if not msg or ":" not in msg:
-                continue
+    ensure_fifo(FIFO1)
+    ensure_fifo(FIFO2)
 
-            # Формат: SERVER1:ТЕКСТ или SERVER2:ТЕКСТ
-            server_name, text = msg.split(":", 1)
-            log_to_file(server_name, text)
-            print(f"[LOG] {server_name}: {text}")
-    except KeyboardInterrupt:
-        print("\n[LOG] Остановка сервера логирования...")
-    finally:
-        sock.close()
-
+    pid = os.fork()
+    if pid == 0:
+        process_fifo(FIFO1, "server1")
+    else:
+        process_fifo(FIFO2, "server2")
 
 if __name__ == "__main__":
-    run_log_server()
+    main()
