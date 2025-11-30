@@ -1,0 +1,7 @@
+{
+  "python.defaultInterpreterPath": "/Users/mac/project1/kursovaya_os/venv/bin/python3",
+  "python.analysis.extraPaths": [
+    "/Users/mac/project1/kursovaya_os/venv/lib/python3.11/site-packages"
+  ],
+  "python.venvPath": "/Users/mac/project1/kursovaya_os"
+}
